@@ -28,9 +28,10 @@ import asyncio
 import atexit
 import logging
 import os
-from typing import Any
+from typing import Annotated, Any
 
 from fastmcp import FastMCP
+from pydantic import Field
 
 from . import __version__
 from .context import ServiceContext
@@ -198,8 +199,28 @@ async def check_inn(inn: str, include_extended: bool = False) -> dict[str, Any]:
 
 
 @mcp.tool()
-async def check_ogrn(ogrn: str, include_extended: bool = False) -> dict[str, Any]:
-    """Карточка контрагента по ОГРН (13 цифр) или ОГРНИП (15 цифр)."""
+async def check_ogrn(
+    ogrn: Annotated[
+        str,
+        Field(description=(
+            "Регистрационный номер строкой. ОГРН юридического лица — 13 цифр, "
+            "ОГРНИП предпринимателя — 15 цифр."
+        )),
+    ],
+    include_extended: Annotated[
+        bool,
+        Field(description=(
+            "Не меняет состав карточки. Оставьте false."
+        )),
+    ] = False,
+) -> dict[str, Any]:
+    """Получить базовую карточку компании или ИП из ЕГРЮЛ/ЕГРИП по ОГРН или ОГРНИП.
+
+    Это запрос на чтение. Карточка содержит название, ИНН, статус и доступные
+    регистрационные сведения. Поля зависят от ответа ФНС. Для базовой карточки по ИНН
+    используйте check_inn, для проверки рисков — check_contractor. Параметр
+    include_extended оставлен для совместимости и не расширяет карточку.
+    """
     try:
         ctx = await _get_ctx()
         card = await _check_ogrn_impl(ctx, ogrn, include_extended=include_extended)
@@ -209,10 +230,30 @@ async def check_ogrn(ogrn: str, include_extended: bool = False) -> dict[str, Any
 
 
 @mcp.tool()
-async def get_legal_status(inn: str | None = None, ogrn: str | None = None) -> dict[str, Any]:
-    """Текущий жизненный статус: active / liquidating / bankruptcy / liquidated / reorganizing / excluded_inactive.
+async def get_legal_status(
+    inn: Annotated[
+        str | None,
+        Field(description=(
+            "ИНН строкой, 10 цифр для компании или 12 для ИП. При наличии ИНН поиск "
+            "выполняется по нему."
+        )),
+    ] = None,
+    ogrn: Annotated[
+        str | None,
+        Field(description=(
+            "ОГРН компании (13 цифр) или ОГРНИП ИП (15 цифр) строкой. Передайте, "
+            "если ИНН неизвестен."
+        )),
+    ] = None,
+) -> dict[str, Any]:
+    """Узнать статус регистрации компании или ИП по ЕГРЮЛ/ЕГРИП, например действует ли
+    организация или ликвидирована.
 
-    Минимум один из `inn` или `ogrn` обязателен.
+    Передайте ИНН или ОГРН/ОГРНИП. Если переданы оба, поиск выполняется по ИНН. Запрос на
+    чтение возвращает status, sources_checked, warnings и checked_at. Для действующего
+    юрлица инструмент проверяет банкротство в ЕФРСБ, когда источник доступен. Судить об
+    этой проверке следует по sources_checked и warnings. Для проверки других рисков
+    используйте check_contractor.
     """
     try:
         ctx = await _get_ctx()
@@ -226,11 +267,36 @@ async def get_legal_status(inn: str | None = None, ogrn: str | None = None) -> d
 
 @mcp.tool()
 async def get_okveds(
-    inn: str | None = None,
-    ogrn: str | None = None,
-    include_history: bool = False,
+    inn: Annotated[
+        str | None,
+        Field(description=(
+            "ИНН строкой, 10 цифр для компании или 12 для ИП. При наличии ИНН поиск "
+            "выполняется по нему."
+        )),
+    ] = None,
+    ogrn: Annotated[
+        str | None,
+        Field(description=(
+            "ОГРН компании (13 цифр) или ОГРНИП ИП (15 цифр) строкой. Передайте, "
+            "если ИНН неизвестен."
+        )),
+    ] = None,
+    include_history: Annotated[
+        bool,
+        Field(description=(
+            "Оставьте false. При true инструмент добавит предупреждение о "
+            "недоступности истории."
+        )),
+    ] = False,
 ) -> dict[str, Any]:
-    """Перечень кодов ОКВЭД основной + дополнительные с расшифровкой по справочнику ОКВЭД-2."""
+    """Узнать основной код деятельности компании или ИП и его расшифровку по ОКВЭД-2.
+
+    Передайте ИНН или ОГРН/ОГРНИП. Если переданы оба, поиск выполняется по ИНН. Запрос на
+    чтение использует данные ФНС. В этой версии доступны только сведения об основном
+    коде, когда его вернул источник. Пустой main_okved и warnings означают, что код
+    получить не удалось. Дополнительные коды и история изменений этим запросом не
+    извлекаются.
+    """
     try:
         ctx = await _get_ctx()
         report = await _get_okveds_impl(
